@@ -8,7 +8,7 @@
 //
 // Every function here is a pure function of (advances, args) → new advances array.
 
-import { round2 } from './calculations.js';
+import { round2, getAttendanceStats, getSuggestedEmiDeduction, getMonthDates } from './calculations.js';
 
 // Single source of truth for an advance's derived status. Compares on rounded paise rather
 // than a fuzzy `<= 0.01` epsilon, so a fully-repaid advance is always exactly 'Deducted'.
@@ -111,4 +111,29 @@ export const reverseDeductionFromAdvances = (advances, { employeeId, reverseAmou
     };
   }
   return next;
+};
+
+/**
+ * The most that can be advanced on `date` against this month's own salary (the strict rule):
+ * what the employee has earned so far this month, less this month's EMI and any advance already
+ * set against this month. Days up to and including `date` count; marked absences, half days,
+ * unpaid leave and late-mark penalties so far are taken off, exactly as in the salary maths.
+ * `excludeId` leaves out one advance (the one being edited).
+ */
+export const advanceLimit = ({ employee, date, attendance, advances, settings, excludeId = null }) => {
+  const month = date.slice(0, 7);
+  const salaryDays = parseFloat(settings?.totalWorkingDays) || 30;
+  const daily = (parseFloat(employee?.monthlySalary) || 0) / salaryDays;
+  const join = employee?.joiningDate || '';
+  const workedDates = getMonthDates(month).filter((d) => d <= date && (!join || d >= join));
+  const records = attendance.filter((a) => a.employeeId === employee?.id && a.date.startsWith(month) && a.date <= date);
+  const { deductionDays } = getAttendanceStats(records, settings);
+  const earnedDays = Math.max(0, workedDates.length - deductionDays);
+  const earned = round2(daily * earnedDays);
+  const others = advances.filter((a) => a.id !== excludeId);
+  const emiDue = round2(getSuggestedEmiDeduction(others, employee?.id, month));
+  return {
+    month, daily: round2(daily), daysSoFar: workedDates.length, deductionDays, earnedDays, earned, emiDue,
+    max: Math.max(0, Math.floor(earned - emiDue)),
+  };
 };

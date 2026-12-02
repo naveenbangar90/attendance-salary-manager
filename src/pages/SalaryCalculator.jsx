@@ -3,7 +3,7 @@ import { Calculator, Download, Printer, ChevronDown, ChevronUp, IndianRupee, Pac
 import { useApp } from '../context/AppContext.jsx';
 import EmptyState from '../components/Common/EmptyState.jsx';
 import ConfirmDialog from '../components/Common/ConfirmDialog.jsx';
-import { calculateSalary, formatCurrency, formatMonthLabel, currentMonthKey, LACE_RATES, getSuggestedEmiDeduction, round2, todayStr, nextMonthKey } from '../utils/calculations.js';
+import { calculateSalary, formatCurrency, formatMonthLabel, salaryMonthKey, toMonthKey, LACE_RATES, getSuggestedEmiDeduction, round2, todayStr, nextMonthKey } from '../utils/calculations.js';
 import { getPriorAdjustment } from '../utils/settlement.js';
 import { downloadCSV, printElement, openGmailCompose, openWhatsAppShare } from '../utils/exportUtils.js';
 
@@ -221,22 +221,36 @@ function EmployeeRow({ emp, advances, settings, month, report, adj, onAdjChange 
   // What the previous finalisation actually moved against this employee's advances.
   const alreadyApplied = round2(existingPayout?.advanceDeductionApplied || 0);
 
-  // EMI-active advances for this month get deducted first.
+  // EMI-active advances for this month get deducted first — advances against this month's
+  // salary before everything else.
   const priorityIds = useMemo(() => advances
     .filter((a) =>
       a.employeeId === emp.id &&
       a.repaymentType === 'EMI' &&
       (!a.emiStartMonth || a.emiStartMonth <= month)
     )
-    .sort((x, y) => (x.emiStartMonth || '').localeCompare(y.emiStartMonth || ''))
+    .sort((x, y) => (y.againstSalary ? 1 : 0) - (x.againstSalary ? 1 : 0)
+      || (x.emiStartMonth || '').localeCompare(y.emiStartMonth || ''))
     .map((a) => a.id),
   [advances, emp.id, month]);
 
+  // Advances given against this month's salary must come out of this month's salary in full
+  // (counting what this month's own payout has already taken from them).
+  const payoutKey = `${emp.id}_${month}`;
+  const mustDeduct = useMemo(() => round2(advances
+    .filter((a) => a.employeeId === emp.id && a.againstSalary && a.emiStartMonth && a.emiStartMonth <= month)
+    .reduce((sum, a) => sum + (parseFloat(a.remainingAmount) || 0)
+      + (a.deductions || []).filter((d) => d.payoutId === payoutKey).reduce((t, d) => t + (parseFloat(d.amount) || 0), 0), 0)),
+  [advances, emp.id, month, payoutKey]);
+
   const doFinalise = () => {
     const wanted = round2(parseFloat(advDed) || 0);
+    if (wanted < mustDeduct) {
+      showToast(`Advance deduction must be at least ${formatCurrency(mustDeduct)} — advances against this month's salary can't move to next month`, 'error');
+      return;
+    }
     // Only move the DIFFERENCE. Finalising twice must not deduct the advance twice.
     const delta = round2(wanted - alreadyApplied);
-    const payoutKey = `${emp.id}_${month}`;
 
     if (delta > 0) {
       applyAdvanceDeduction(emp.id, delta, priorityIds, { source: 'payout', payoutId: payoutKey });
@@ -425,6 +439,11 @@ function EmployeeRow({ emp, advances, settings, month, report, adj, onAdjChange 
                 onChange={(e) => onAdjChange({ advDed: e.target.value, advDedTouched: true })}
                 placeholder={`Max ${formatCurrency(report.totalPendingAdvance)}`}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+              {mustDeduct > 0 && (
+                <p className={`text-[11px] mt-1 ${round2(parseFloat(advDed) || 0) < mustDeduct ? 'text-red-700 font-semibold' : 'text-emerald-700'}`}>
+                  At least {formatCurrency(mustDeduct)}: advanced against this month's salary.
+                </p>
+              )}
               {suggestedEmi > 0 && (
                 <p className="text-[11px] mt-1 flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 rounded font-medium">EMI</span>
@@ -534,7 +553,11 @@ function EmployeeRow({ emp, advances, settings, month, report, adj, onAdjChange 
 
 export default function SalaryCalculator() {
   const { employees, attendance, advances, lacePackingRecords, settings } = useApp();
-  const [month, setMonth] = useState(currentMonthKey());
+  const [month, setMonth] = useState(salaryMonthKey); // last month until the 15th
+  const quickMonths = useMemo(() => {
+    const now = new Date();
+    return [0, 1, 2].map((back) => toMonthKey(new Date(now.getFullYear(), now.getMonth() - back, 1)));
+  }, []);
   const [empFilter, setEmpFilter] = useState('all');
 
   // Include Active employees, plus Inactive employees who left during (or after) the selected month
@@ -659,6 +682,18 @@ export default function SalaryCalculator() {
 
   return (
     <div className="space-y-4">
+      {/* Quick month picks: this month and the two before it */}
+      <div className="flex gap-2">
+        {quickMonths.map((m) => (
+          <button key={m} type="button" onClick={() => setMonth(m)}
+            className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-sm font-medium border transition-colors ${
+              month === m ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+            }`}>
+            {formatMonthLabel(m)}
+          </button>
+        ))}
+      </div>
+
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3 flex-wrap">
         <input type="month" value={month} onChange={(e) => setMonth(e.target.value)}

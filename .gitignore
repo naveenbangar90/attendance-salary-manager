@@ -3,3 +3,6 @@ dist/
 .DS_Store
 *.local
 dev-server.log
+
+# Staff voice recordings and their script (names stay out of the public repo)
+voice-recordings/

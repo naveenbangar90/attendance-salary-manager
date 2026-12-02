@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Fingerprint, Play, Square, CheckCircle2, AlertTriangle, XCircle, Clock, Volume2, VolumeX } from 'lucide-react';
 import { fingerprintStatus, identifyFinger, cancelScan, describeError } from '../../utils/fingerprint.js';
 import { speak, voiceEnabled, setVoiceEnabled } from '../../utils/speech.js';
+import { stationLine } from './scanMessage.js';
+import VoiceRecordings from './VoiceRecordings.jsx';
 
 export const nowTime = () => {
   const d = new Date();
@@ -17,17 +19,18 @@ const TONES = {
 
 // The fingerprint check-in screen: runs the scan loop and shows the outcome. What a match does
 // is up to the caller — `onMatch(employeeId, score)` records the check-in and resolves to the
-// message to show ({ tone, title, detail, say }); `say` is spoken aloud. `checkIns` is today's list ({ employeeId, name,
+// message to show ({ tone, title, detail, clips }); see scanMessage.js. `checkIns` is today's list ({ employeeId, name,
 // checkIn, checkOut, late, status }).
-export default function CheckInStation({ onMatch, checkIns, enrolHint }) {
+// `recordings` = { employees: [{ id, name }], absentAfter, company } for the Voice recordings panel.
+export default function CheckInStation({ onMatch, checkIns, enrolHint, recordings }) {
   const [service, setService] = useState(null); // status payload, or { ok: false }
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState(null);   // { tone, title, detail, say }
+  const [result, setResult] = useState(null);   // { tone, title, detail, clips }
   const [voice, setVoice] = useState(voiceEnabled);
 
   const show = (r) => {
     setResult(r);
-    speak(r.say);
+    speak(r.clips);
   };
   const toggleVoice = () => {
     setVoiceEnabled(!voice);
@@ -57,14 +60,14 @@ export default function CheckInStation({ onMatch, checkIns, enrolHint }) {
           try {
             show(await onMatchRef.current(res.employeeId, res.score));
           } catch {
-            show({ tone: 'error', title: 'Could not save the check-in', detail: 'Check the internet connection and press again.', say: 'Could not save. Please press again.' });
+            show({ tone: 'error', title: 'Could not save the check-in', detail: 'Check the internet connection and press again.', ...stationLine('save_failed') });
           }
         } else if (res.tentative) {
           tentative = res.tentative;
-          show({ tone: 'info', title: 'Almost — press once more', detail: 'Lift your finger and press it flat again to confirm.', say: 'Press once more.' });
-        } else show({ tone: 'error', title: 'Not recognised', detail: 'Lift your finger and press it flat again, or ask to be enrolled.', say: 'Not recognised. Please try again.' });
+          show({ tone: 'info', title: 'Almost — press once more', detail: 'Lift your finger and press it flat again to confirm.', ...stationLine('press_again') });
+        } else show({ tone: 'error', title: 'Not recognised', detail: 'Lift your finger and press it flat again, or ask to be enrolled.', ...stationLine('not_recognised') });
       } else if (res.error === 'poor_quality') {
-        show({ tone: 'warn', title: 'Press more firmly', detail: describeError(res.error), say: 'Press more firmly.' });
+        show({ tone: 'warn', title: 'Press more firmly', detail: describeError(res.error), ...stationLine('press_firmly') });
       } else if (res.error !== 'timeout') {
         if (res.error !== 'cancelled') setResult({ tone: 'error', title: 'Scanner problem', detail: describeError(res.error) });
         break;
@@ -163,6 +166,7 @@ export default function CheckInStation({ onMatch, checkIns, enrolHint }) {
           </ul>
         )}
       </div>
+      {recordings && <VoiceRecordings {...recordings} />}
     </div>
   );
 }

@@ -29,7 +29,7 @@ export default function KioskApp({ user }) {
     if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     load();
     // The server sends this employee's shift times along with the result.
-    return scanMessage(res.body.result, res.body, res.body, score);
+    return scanMessage(res.body.result, { ...res.body, employeeId }, res.body, score);
   };
 
   const out = async () => { if (await signOut()) window.location.reload(); };
@@ -50,7 +50,8 @@ export default function KioskApp({ user }) {
         </button>
       </header>
       <main className="p-4 sm:p-6 flex justify-center">
-        <CheckInStation onMatch={onMatch} checkIns={checkIns} enrolHint="Ask the owner to enrol new staff." />
+        <CheckInStation onMatch={onMatch} checkIns={checkIns} enrolHint="Ask the owner to enrol new staff."
+          recordings={{ employees: today.employees, absentAfter: today.absentAfter || '14:00', company: today.companyName }} />
       </main>
     </div>
   );

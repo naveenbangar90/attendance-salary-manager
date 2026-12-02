@@ -350,3 +350,13 @@ describe('round2', () => {
     expect(round2(undefined)).toBe(0);
   });
 });
+
+describe('salaryMonthKey', () => {
+  it('is last month before the 15th and this month from the 15th', async () => {
+    const { salaryMonthKey } = await import('../calculations.js');
+    expect(salaryMonthKey(new Date(2026, 11, 1))).toBe('2026-11');
+    expect(salaryMonthKey(new Date(2026, 11, 14))).toBe('2026-11');
+    expect(salaryMonthKey(new Date(2026, 11, 15))).toBe('2026-12');
+    expect(salaryMonthKey(new Date(2027, 0, 5))).toBe('2026-12');
+  });
+});

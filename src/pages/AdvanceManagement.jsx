@@ -4,14 +4,15 @@ import { useApp } from '../context/AppContext.jsx';
 import Modal from '../components/Common/Modal.jsx';
 import ConfirmDialog from '../components/Common/ConfirmDialog.jsx';
 import EmptyState from '../components/Common/EmptyState.jsx';
-import { formatCurrency, todayStr, round2 } from '../utils/calculations.js';
+import { formatCurrency, todayStr, round2, formatMonthLabel } from '../utils/calculations.js';
+import { advanceLimit } from '../utils/advanceLogic.js';
 
 const PAYMENT_MODES = ['Cash', 'UPI', 'Bank Transfer', 'Other'];
 // A function, not a module-level constant: evaluated once at import, `date` would go
 // stale if the app is left open past midnight.
 const emptyForm = () => ({
   employeeId: '', date: todayStr(), amount: '', paymentMode: 'Cash', remarks: '',
-  repaymentType: 'Full', emiAmount: '', emiStartMonth: '', kind: 'loan',
+  repaymentType: 'Full', emiAmount: '', emiStartMonth: '', kind: 'this_month',
 });
 
 // "YYYY-MM-DD" → "YYYY-MM" of the NEXT month (default EMI start)
@@ -21,18 +22,39 @@ const nextMonthOf = (dateStr) => {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
 };
 
-function AdvanceForm({ initial, employees, onSave, onCancel }) {
+// Form kinds: 'this_month' (strict: capped at what's earned so far, deducted in full from this
+// month's salary), 'loan', 'salary_advance'.
+function AdvanceForm({ initial, employees, attendance, advances, settings, editingId, onSave, onCancel }) {
   const [form, setForm] = useState(initial);
+  const strict = form.kind === 'this_month';
+  const employee = employees.find((e) => e.id === form.employeeId);
+  const limit = useMemo(
+    () => (strict && employee && form.date ? advanceLimit({ employee, date: form.date, attendance, advances, settings, excludeId: editingId }) : null),
+    [strict, employee, form.date, attendance, advances, settings, editingId],
+  );
   const F = (f) => (e) => setForm((p) => ({ ...p, [f]: e.target.value }));
   const inp = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500';
 
-  const isEmi = form.repaymentType === 'EMI' && form.kind !== 'salary_advance';
+  const isEmi = form.repaymentType === 'EMI' && form.kind === 'loan';
   const amt = parseFloat(form.amount) || 0;
   const emi = parseFloat(form.emiAmount) || 0;
   const monthsToClear = isEmi && emi > 0 && amt > 0 ? Math.ceil(amt / emi) : 0;
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (strict) {
+      if (!limit) return;
+      if (amt > limit.max) {
+        alert(`The most you can advance today against this month's salary is ${formatCurrency(limit.max)}.`);
+        return;
+      }
+      // Deducted in full from this month's salary: an EMI of the whole amount starting this month.
+      onSave({
+        ...form, kind: 'loan', againstSalary: true,
+        repaymentType: 'EMI', emiAmount: amt, emiStartMonth: form.date.slice(0, 7),
+      });
+      return;
+    }
     if (isEmi) {
       if (!(emi > 0)) {
         alert('Please enter a valid EMI amount.');
@@ -46,6 +68,7 @@ function AdvanceForm({ initial, employees, onSave, onCancel }) {
     const payload = {
       ...form,
       kind: form.kind === 'salary_advance' ? 'salary_advance' : 'loan',
+      againstSalary: false,
       // Normalize EMI fields
       repaymentType: isEmi ? 'EMI' : 'Full',
       emiAmount: isEmi ? emi : 0,
@@ -92,7 +115,18 @@ function AdvanceForm({ initial, employees, onSave, onCancel }) {
         <div className="flex flex-col sm:flex-row gap-3 text-sm">
           <label className="flex items-start gap-2 cursor-pointer flex-1">
             <input type="radio" name="kind" className="mt-1"
-              checked={form.kind !== 'salary_advance'}
+              checked={strict}
+              onChange={() => setForm((p) => ({ ...p, kind: 'this_month', repaymentType: 'Full' }))} />
+            <span>
+              <span className="font-medium">Against this month's salary</span>
+              <span className="block text-[11px] text-gray-500">
+                Strict: no more than earned so far minus EMI. Deducted in full from this month's salary.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 cursor-pointer flex-1">
+            <input type="radio" name="kind" className="mt-1"
+              checked={form.kind === 'loan'}
               onChange={() => setForm((p) => ({ ...p, kind: 'loan' }))} />
             <span>
               <span className="font-medium">Loan</span>
@@ -114,8 +148,39 @@ function AdvanceForm({ initial, employees, onSave, onCancel }) {
         </div>
       </div>
 
+      {strict && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-sm space-y-2">
+          {!limit ? (
+            <p className="text-emerald-800">Choose the employee to see how much you can pay today.</p>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-xs text-emerald-700">Max you can pay on {form.date}</p>
+                  <p className="text-2xl font-bold text-emerald-800">{formatCurrency(limit.max)}</p>
+                </div>
+                <button type="button" disabled={limit.max <= 0}
+                  onClick={() => setForm((p) => ({ ...p, amount: String(limit.max) }))}
+                  className="px-4 py-2 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 disabled:opacity-40">
+                  Pay {formatCurrency(limit.max)}
+                </button>
+              </div>
+              <p className="text-xs text-emerald-800">
+                Earned {limit.earnedDays} day{limit.earnedDays === 1 ? '' : 's'} × {formatCurrency(limit.daily)} = {formatCurrency(limit.earned)}
+                {limit.deductionDays > 0 && <> ({limit.daysSoFar} days − {limit.deductionDays} absent/half-day)</>}
+                {limit.emiDue > 0 && <> − {formatCurrency(limit.emiDue)} EMI and advances already due this month</>}.
+                {' '}It will be deducted from the {formatMonthLabel(limit.month)} salary.
+              </p>
+              {amt > limit.max && (
+                <p className="text-xs font-semibold text-red-700">{formatCurrency(amt)} is more than allowed today.</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Repayment plan — only meaningful for an actual loan */}
-      {form.kind !== 'salary_advance' && (
+      {form.kind === 'loan' && (
       <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-3 space-y-3">
         <p className="text-xs font-semibold text-indigo-700">Repayment Plan</p>
         <div className="flex gap-4 text-sm">
@@ -257,7 +322,13 @@ function EmployeeAdvanceCard({ emp, advances, onEdit, onDelete, onDeduct }) {
                         SALARY EARLY
                       </span>
                     )}
-                    {adv.repaymentType === 'EMI' && adv.kind !== 'salary_advance' && (
+                    {adv.againstSalary && (
+                      <span className="ml-2 px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-medium rounded"
+                        title="Advanced against this month's salary — deducted in full from it">
+                        {formatMonthLabel(adv.emiStartMonth).toUpperCase()} SALARY
+                      </span>
+                    )}
+                    {adv.repaymentType === 'EMI' && adv.kind !== 'salary_advance' && !adv.againstSalary && (
                       <span className="ml-2 px-1.5 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-medium rounded">
                         EMI {formatCurrency(adv.emiAmount)}/mo
                       </span>
@@ -297,7 +368,7 @@ function EmployeeAdvanceCard({ emp, advances, onEdit, onDelete, onDeduct }) {
 }
 
 export default function AdvanceManagement() {
-  const { employees, advances, addAdvance, updateAdvance, deleteAdvance, applyAdvanceDeduction, showToast } = useApp();
+  const { employees, attendance, settings, advances, addAdvance, updateAdvance, deleteAdvance, applyAdvanceDeduction, showToast } = useApp();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [modal, setModal] = useState(null);
@@ -408,9 +479,11 @@ export default function AdvanceManagement() {
             repaymentType: modal.repaymentType || 'Full',
             emiAmount: modal.emiAmount || '',
             emiStartMonth: modal.emiStartMonth || '',
-            kind: modal.kind || 'loan',
+            kind: modal.againstSalary ? 'this_month' : (modal.kind || 'loan'),
           } : emptyForm()}
-          employees={employees} onSave={handleSave} onCancel={() => setModal(null)} />
+          employees={employees} attendance={attendance} advances={advances} settings={settings}
+          editingId={modal !== 'add' && modal ? modal.id : null}
+          onSave={handleSave} onCancel={() => setModal(null)} />
       </Modal>
 
       <Modal isOpen={!!deductTarget} onClose={() => setDeductTarget(null)} title="Apply Advance Deduction" size="sm">

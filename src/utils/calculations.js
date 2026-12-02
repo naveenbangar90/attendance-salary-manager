@@ -295,6 +295,12 @@ export const todayStr = () => toDateStr(new Date());
 // Current month as local "YYYY-MM"
 export const currentMonthKey = () => toMonthKey(new Date());
 
+// The month whose salary is being worked out: until the 15th that is last month (salaries are
+// settled in the first half of the following month), from the 15th the current one.
+export const SALARY_MONTH_SWITCH_DAY = 15;
+export const salaryMonthKey = (d = new Date()) =>
+  d.getDate() < SALARY_MONTH_SWITCH_DAY ? toMonthKey(new Date(d.getFullYear(), d.getMonth() - 1, 1)) : toMonthKey(d);
+
 // Round a money figure to 2 decimals. Use at every boundary where a figure is
 // stored or displayed so floats never leak raw precision into records or the UI.
 export const round2 = (n) => Math.round((parseFloat(n) || 0) * 100) / 100;

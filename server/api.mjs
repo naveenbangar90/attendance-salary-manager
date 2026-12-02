@@ -300,6 +300,7 @@ async function kioskToday(req, res) {
   const byId = new Map(employees.map((e) => [e.id, e]));
   send(res, 200, {
     companyName: settings.companyName || '',
+    absentAfter: rulesOf(settings).absentAfter, // for the station's "came after 2 PM" line
     employees: employees.filter((e) => e.status === 'Active').map((e) => ({ id: e.id, name: e.name, employeeCode: e.employeeCode })),
     checkIns: attendance
       .filter((a) => a.date === date && a.checkIn)

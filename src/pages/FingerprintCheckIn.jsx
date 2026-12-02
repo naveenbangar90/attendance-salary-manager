@@ -21,7 +21,7 @@ export default function FingerprintCheckIn() {
     const existing = att.find((a) => a.employeeId === emp.id && a.date === date);
     const { kind, patch } = applyScan(existing, emp, date, nowTime(), s);
     if (patch) bulkSaveAttendance([{ ...existing, ...patch, employeeId: emp.id, date }]);
-    return scanMessage(kind, { name: emp.name, ...existing, ...patch }, timesFor(emp, rulesOf(s)), score);
+    return scanMessage(kind, { ...existing, ...patch, employeeId: emp.id, name: emp.name }, timesFor(emp, rulesOf(s)), score);
   };
 
   const today = todayStr();
@@ -33,5 +33,11 @@ export default function FingerprintCheckIn() {
       .sort((a, b) => b.checkIn.localeCompare(a.checkIn));
   }, [attendance, employees, today]);
 
-  return <CheckInStation onMatch={onMatch} checkIns={checkIns} enrolHint="Enrol staff from the Employees page." />;
+  const recordings = useMemo(() => ({
+    employees: employees.filter((e) => e.status === 'Active'),
+    absentAfter: rulesOf(settings).absentAfter,
+    company: settings.companyName,
+  }), [employees, settings]);
+
+  return <CheckInStation onMatch={onMatch} checkIns={checkIns} enrolHint="Enrol staff from the Employees page." recordings={recordings} />;
 }
